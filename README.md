@@ -111,6 +111,7 @@ If pages are missing between or within recordings, the run prints which page num
 | `--speed N` | Speaking speed, e.g. `1` for normal, `0.9` for slower. Default `0.9` |
 | `--list-voices` | Lists every voice, after four recommended ones (one of each accent and gender) |
 | `--voice-samples` | Writes a short clip of every voice, and of the default, to `voice_samples/` and opens the folder (about a minute) |
+| `--check-pronunciations FILE` | Shows how the voice will say each word in a pronunciation list, respelled plainly, and exits: a respelling can sound different from how it looks |
 | `--pronunciations FILE` | How to say particular words (see [Pronunciations](#pronunciations)). Give it more than once to combine lists; a later list wins |
 | `--proofread` | Has Claude fix text recognition errors before the text is read aloud (see [Proofreading and summaries](#proofreading-and-summaries)) |
 | `--summary` | Writes a one-paragraph summary of each chapter (`.summary.md`) and reads each one aloud as a separate "Chapter 20 – Summary" chapter right after the chapter it covers |
@@ -120,6 +121,7 @@ If pages are missing between or within recordings, the run prints which page num
 | `-o FILE` | Output file. By default it's named from the contents, e.g. `output/<Book> - Ch 20-21.m4b` |
 | `--title`, `--author` | Book title and author tags. By default they're read from the running heads: usually the author on left-hand pages and the title on right-hand pages, and the other way round when only the left-hand head reads like a title (it has small words such as "the" or "of", and the right-hand one has none). Use these for a single photo or if the run gets them wrong |
 | `--text-only` | Writes the transcript (and summaries, with `--summary`), with no audio |
+| `--append-to BOOK.md` | Also adds this recording's transcript to one running transcript for the whole book (and its summaries to `BOOK.summary.md`), leaving out the pages the book file already ends with and carrying on a chapter the last recording stopped partway through. The audiobook is still just this recording. See [Recording a whole book](#recording-a-whole-book) |
 | `INPUT.md` | A transcript from an earlier run: works from it again without redoing text recognition. Edit it first if you like. Only the chapters whose text, voice, pronunciations or `--emotion` setting changed are read again, so fixing a line takes seconds to a minute. Give the `.ocr.md` with `--proofread` to proofread it again, e.g. after fixing something by hand |
 | `--stay-awake` | Keeps the Mac from going to sleep on its own while the audio is made, so a long run (such as `--emotion`) can be left unattended. Off unless you ask for it; it ends with the run. Closing the lid still puts the Mac to sleep |
 | `--video-every S` | Seconds between sampled video frames (default 0.5) |
@@ -137,19 +139,23 @@ A long book usually takes several recordings, each a batch of chapters. This is 
     --pronunciations ~/Books/my-book.txt --text-only
 
 # 2. The run lists names that aren't in your pronunciation list yet. Add the ones the
-#    voice might get wrong to ~/Books/my-book.txt, and fix anything in the transcript.
+#    voice might get wrong to ~/Books/my-book.txt (check them with
+#    ./book2audio --check-pronunciations ~/Books/my-book.txt), and fix anything in the
+#    transcript, such as the possible misspellings of names it lists.
 
 # 3. Make the audiobook from the transcript (the summaries come from the cache)
 ./book2audio "output/My Book - Ch 26-36.md" --summary --pronunciations ~/Books/my-book.txt
 ```
 
-Splitting it in two like this means you can check the names before any audio is made. If you'd rather, step 1 without `--text-only` does everything in one go. The voice options work the same way at step 3: try a different `--voice`, `--accent` or `--speed` to suit the book (see [Voices](#voices)).
+Splitting it in two like this means you can check the names before any audio is made.
+
+To keep the whole book's text in one file (handy for a book club summary at the end), add `--append-to "output/My Book.md"` at step 3: the transcript and summaries of each recording are added to `output/My Book.md` and `output/My Book.summary.md`. If the recording starts a page or two before the last one stopped, those pages are left out of both the book file and the audiobook. Instead of `--from-chapter`, this lets a recording pick up partway through a chapter. If you'd rather, step 1 without `--text-only` does everything in one go. The voice options work the same way at step 3: try a different `--voice`, `--accent` or `--speed` to suit the book (see [Voices](#voices)).
 
 ### Proofreading and summaries
 
 Both steps are optional and off unless you ask for them. They use Claude through the `claude` command (Claude Code) and your existing login, with no extra setup, and they send the book's text to Anthropic.
 
-- **Proofreading (`--proofread`):** text recognition makes small mistakes, such as `rn` read as `m` or a dropped quotation mark, and the voice would read them aloud. Each chapter goes to Claude (a long one in parts of about 4,000 words), with instructions to fix recognition errors only, without rewording. Lines that the video's frames read differently (a blurry or half-covered line) are sent along with the other frames' readings, which together often give back the printed words. If a part comes back more than 10% longer or shorter, the original text is kept and the run names the chapter so you can check it: Claude may have dropped something, or rightly removed junk such as a duplicated page. If Claude leaves out a chapter's heading line, it's put back. The unproofread text is saved as `.ocr.md`.
+- **Proofreading (`--proofread`):** text recognition makes small mistakes, such as `rn` read as `m` or a dropped quotation mark, and the voice would read them aloud. Each chapter goes to Claude (a long one in parts of about 4,000 words), with instructions to fix recognition errors only, without rewording. Where a word looks like a slip on one of the book's established names (the ones in your pronunciation list, or used at least 5 times), Claude is told how the book spells it, so each name sounds the same throughout. Any likely slips left afterwards are listed for you to check (some are real names: they're listed, never changed). Lines that the video's frames read differently (a blurry or half-covered line) are sent along with the other frames' readings, which together often give back the printed words. If a part comes back more than 10% longer or shorter, the original text is kept and the run names the chapter so you can check it: Claude may have dropped something, or rightly removed junk such as a duplicated page. If Claude leaves out a chapter's heading line, it's put back. The unproofread text is saved as `.ocr.md`.
 - **Summaries (`--summary`):** a short paragraph (under about 90 words) per chapter, covering only the text that was read, saved as `.summary.md`. Each summary is also read aloud as its own chapter right after the chapter it covers, so you can skip it, or jump back to it before you carry on with the book. A chapter the recording started partway through is summarized from the part that was read, and sections too short to summarize (under about 80 words) are left out. With `--text-only`, you get just the summaries file, handy for a book club.
 
 Both use your Claude plan's usage. Proofreading uses the most, since the whole text comes back; summaries send the whole text but get only a paragraph per chapter back. For a recording of about 40,000 words, proofreading and summaries take about 5–10 minutes.
@@ -243,13 +249,14 @@ The code is in `src/book2audio/`:
 |---|---|
 | `capture.py`, `ocr.swift` | Runs Apple's Vision framework on each photo or video frame: on the full image, on each page cropped at the detected spine, and as a "fast" pass that catches short lines the accurate pass misses. A photo taken sideways or upside down is turned upright first. Vision handles one image at a time per process, so several helper processes run in parallel |
 | `layout.py` | Splits each spread into pages; removes running heads, page numbers, text outside the page and blurry frames (and frames caught mid page-turn); orders lines on curved pages; finds paragraph indents, scene breaks and chapter openings |
-| `ordering.py` | Matches the many views of each page by their text and keeps the clearest (adding a short last line the clearest one missed, if most of the others read it). A page glimpsed in a single blurred frame, or the leaf being turned, is dropped rather than read as an extra page. Page numbers are decided by vote, with evidence from the facing page. A read page number is ignored unless another page has a number close to it, which filters misreads like "867" while still allowing recordings of separate parts of the book. In a video, a spread with no number read follows the spread before it |
+| `ordering.py` | Matches the many views of each page by their text and keeps the clearest (adding a short last line the clearest one missed, if most of the others read it). A page glimpsed in a single blurred frame, or the leaf being turned, is dropped rather than read as an extra page. Page numbers are decided by vote, with evidence from the facing page. A read page number is ignored unless another page has a number close to it, which filters misreads like "867" while still allowing recordings of separate parts of the book. In a video, a spread with no number read follows the spread before it In a video, a page number far from those of the pages filmed just before and after it (which agree with each other) is taken as a misread, such as a 6 read as 8, and the page is numbered from its place in the video |
 | `text.py` | Rebuilds paragraphs, cuts a book without chapters every N pages (`--pages-per-chapter`), and writes the Markdown transcript |
 | `claude.py` | Proofreading and summaries, through `claude -p` |
 | `pronounce.py` | Reads `--pronunciations` lists and turns respellings into the sounds the voice speaks (and, for `--emotion`, sounds back into plain spellings) |
 | `speech.py` | Kokoro speaks each chapter, and ffmpeg packages everything as an AAC `.m4b` with a chapter track |
 | `emotion.py` | `--emotion`: Claude's marks, choosing which paragraphs the expressive voice reads, checking each line, and evening out silences and loudness |
 | `emotion_worker.py` | Runs the expressive voice and the line check in their own environment (`.venv-emotion`), one request at a time |
+| `book.py` | `--append-to`: adds each recording's transcript and summaries to one file for the whole book, leaving out the overlap |
 | `cli.py` | The command line, tying the steps together |
 
 ## Troubleshooting

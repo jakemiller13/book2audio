@@ -5,10 +5,10 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import ROOT, capture, claude, emotion, layout, ordering, pronounce, speech, text
+from . import ROOT, book, capture, claude, emotion, layout, ordering, pronounce, speech, text
 
 USAGE = """book2audio INPUT [INPUT ...] [options]
-       book2audio --list-voices | --voice-samples"""
+       book2audio --list-voices | --voice-samples | --check-pronunciations FILE"""
 
 EPILOG = f"""\
 INPUT is usually a video (.mov/.mp4) of you turning the pages. Photos, screenshots
@@ -71,6 +71,8 @@ def parse_args():
     g.add_argument("--pronunciations", metavar="FILE", action="append",
                    help="how to say particular words, one per line:  Zarathel = ZAR-uh-thel  "
                         "(see README; give it more than once to combine lists)")
+    g.add_argument("--check-pronunciations", metavar="FILE",
+                   help="show how the voice will say each word in a pronunciation list, and exit")
 
     g = ap.add_argument_group("Claude (optional; sends the book's text to Anthropic)")
     g.add_argument("--proofread", action="store_true",
@@ -88,6 +90,10 @@ def parse_args():
     g = ap.add_argument_group("other")
     g.add_argument("--text-only", action="store_true",
                    help="stop after the transcript (and summaries), without making audio")
+    g.add_argument("--append-to", metavar="BOOK.md",
+                   help="also add this recording's transcript (and summaries) to one running "
+                        "transcript for the whole book, leaving out the pages it already has; "
+                        "the audiobook is still just this recording")
     g.add_argument("--stay-awake", action="store_true",
                    help="keep the Mac from going to sleep on its own while the audio is made, "
                         "for a long run left unattended (closing the lid still puts it to sleep)")
@@ -95,7 +101,7 @@ def parse_args():
                    help="time between sampled video frames (default 0.5)")
     args = ap.parse_args()
 
-    if not (args.inputs or args.list_voices or args.voice_samples):
+    if not (args.inputs or args.list_voices or args.voice_samples or args.check_pronunciations):
         ap.error("give at least one photo, folder or video (see --help)")
     args.transcript = any(Path(a).suffix.lower() == ".md" for a in args.inputs)
     if args.transcript:
@@ -136,6 +142,8 @@ def main():
         return speech.list_voices()
     if args.voice_samples:
         return speech.write_voice_samples()
+    if args.check_pronunciations:
+        return pronounce.check_list(args.check_pronunciations)
 
     voice = speech.resolve_voice(args.voice, args.accent, args.speed)   # check before the slow steps
     pron = pronounce.load(args.pronunciations)
@@ -151,6 +159,9 @@ def main():
     else:
         blocks, out, tags, unclear = read_pages(args)
     blocks = from_chapter(blocks, args.from_chapter)
+    joins = already = False
+    if args.append_to:
+        blocks, joins, already = book.trim_overlap(blocks, Path(args.append_to).expanduser())
     out.parent.mkdir(parents=True, exist_ok=True)
 
     md_text = text.blocks_to_markdown(blocks)
@@ -159,8 +170,10 @@ def main():
         if not args.transcript:
             out.with_suffix(".ocr.md").write_text(md_text)
         print("Proofreading with Claude...", file=sys.stderr)
-        md_text = claude.proofread(md_text, unclear)
+        md_text = claude.proofread(md_text, unclear, pronounce.known_names(md_text, pron))
         blocks = text.markdown_to_blocks(md_text)
+    if args.proofread or pron:
+        report_near_misses(md_text, pron)
     if not (args.transcript and md.resolve() == Path(args.inputs[0]).expanduser().resolve()
             and md.read_text() == md_text):
         md.write_text(md_text)
@@ -173,6 +186,12 @@ def main():
         summary_md = out.with_suffix(".summary.md")
         summary_md.write_text(claude.summaries_to_markdown(summaries, out.stem))
         print(f"Summaries: {summary_md}", file=sys.stderr)
+    if args.append_to:
+        if already:
+            print(f"{args.append_to} already has this text, so nothing was added to it.", file=sys.stderr)
+        else:
+            book.append(Path(args.append_to).expanduser(), md_text, joins,
+                        out.with_suffix(".summary.md").read_text() if summaries else None)
 
     report_new_names(md_text, pron)
     if args.text_only:
@@ -255,6 +274,16 @@ def from_chapter(blocks, n):
         sys.exit(f"--from-chapter {n}: no chapter {n} heading in this text "
                  f"(it has: {', '.join(found) or 'no chapter headings'})")
     return blocks[i:]
+
+
+def report_near_misses(md_text, pron):
+    """Rare spellings a letter or two off an established name: likely recognition slips that
+    proofreading missed, which the voice would say its own way."""
+    misses = pronounce.near_misses(md_text, pron)
+    if misses:
+        print(f"Possible misspellings of names ({len(misses)}); fix them in the transcript (.md) if "
+              "they are, so each name sounds the same throughout:\n  " +
+              ", ".join(f"{w} ({n}) for {right}?" for w, n, right in misses), file=sys.stderr)
 
 
 def report_new_names(md_text, pron):
