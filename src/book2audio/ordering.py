@@ -72,6 +72,7 @@ def order_pages(pages):
     for c in clusters:
         v = votes[id(c)]
         c["number"] = v.most_common(1)[0][0] if v else None
+    out_of_sequence(clusters)
 
     # 3. Anything still unnumbered: in a video, a spread follows the spread before it (its left
     #    page one after that spread's right page); anything else follows whatever came just
@@ -207,6 +208,33 @@ def drop_garbled_copies(clusters):
         if not garbled and not blurred_frame(c, clusters):
             keep.append(c)
     return keep
+
+
+def out_of_sequence(clusters, around=3, far=12):
+    """In a video, pages come in order. A page number that is far from those of the pages
+    filmed just before and after it, while they agree with each other, is a misread (a 6
+    read as 8, a dropped first digit): forget it, so the page is numbered from its place
+    in the video. Neighbours that disagree among themselves (a jump to another part of
+    the book) leave the number alone."""
+    for c in clusters:
+        c["seq_first"] = min(m.get("time") or 0 for m in c["members"])
+    by_source = {}
+    for c in clusters:
+        if c["number"] is not None and c["members"][0].get("time") is not None:
+            by_source.setdefault(c["members"][0]["source"], []).append(c)
+    wrong = []
+    for seq in by_source.values():
+        seq.sort(key=lambda c: c["seq_first"])
+        for i, c in enumerate(seq):
+            near = [d["number"] for d in seq[max(0, i - around):i] + seq[i + 1:i + 1 + around]]
+            if len(near) < 4:
+                continue
+            middle = sorted(near)[len(near) // 2]
+            agree = sum(1 for n in near if abs(n - middle) <= far)
+            if agree >= len(near) - 1 and abs(c["number"] - middle) > far:
+                wrong.append(c)   # (one other misread page nearby is allowed for)
+    for c in wrong:
+        c["number"] = None
 
 
 def drop_turning_leaves(clusters, pages):
