@@ -2,8 +2,10 @@
 other languages) from their spelling; a pronunciation list (--pronunciations FILE) tells it
 exactly. Each line is  word = how it sounds,  written as a respelling (SEAL-sin), as IPA
 between slashes, or as "letters"."""
+import difflib
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 WORD = r"[A-Za-z][A-Za-z0-9'’-]*"
@@ -226,31 +228,87 @@ class Pronouncer:
 DICTIONARY = Path("/usr/share/dict/words")   # the word list that comes with macOS
 
 
+def ordinary_words():
+    """The macOS word list, lowercased (empty if it's missing)."""
+    try:
+        return {w.strip().lower() for w in DICTIONARY.read_text().split()}
+    except OSError:
+        return set()
+
+
+def is_ordinary(word, ordinary):
+    w = word.lower()
+    stems = {w, re.sub(r"s$", "", w), re.sub(r"es$", "", w)}
+    for end in ("ed", "ing", "ly"):   # the word list has no inflected forms
+        if w.endswith(end):
+            stem = w[:-len(end)]
+            stems |= {stem, stem + "e", stem[:-1] if stem[-2:-1] == stem[-1:] else stem}
+    return bool(stems & ordinary)
+
+
+def name_counts(text, ordinary):
+    """{name: count}: capitalized words that aren't ordinary English words."""
+    counts = Counter()
+    for w in re.findall(r"(?<![A-Za-z'’-])[A-Z][a-z]{2,}(?![A-Za-z]|['’]t)", text):
+        base = re.sub(r"['’]s$", "", w)
+        if not is_ordinary(base, ordinary):
+            counts[base] += 1
+    return counts
+
+
 def new_names(text, pron=None, least=2):
     """[(word, count)]: capitalized words, seen at least `least` times, that aren't ordinary
     English words and aren't in the pronunciation lists, most frequent first. These are the
     invented names the voice is most likely to say wrongly."""
-    try:
-        ordinary = {w.strip().lower() for w in DICTIONARY.read_text().split()}
-    except OSError:
+    ordinary = ordinary_words()
+    if not ordinary:
         return []
     listed = set(pron.entries) if pron else set()
-    counts = {}
-    def is_ordinary(word):
-        w = word.lower()
-        stems = {w, re.sub(r"s$", "", w), re.sub(r"es$", "", w)}
-        for end in ("ed", "ing", "ly"):   # the word list has no inflected forms
-            if w.endswith(end):
-                stem = w[:-len(end)]
-                stems |= {stem, stem + "e", stem[:-1] if stem[-2:-1] == stem[-1:] else stem}
-        return bool(stems & ordinary)
-
-    for w in re.findall(r"(?<![A-Za-z'’-])[A-Z][a-z]{2,}(?![A-Za-z]|['’]t)", text):
-        base = re.sub(r"['’]s$", "", w)
-        if is_ordinary(base) or base.lower() in listed or re.sub(r"s$", "", base.lower()) in listed:
-            continue
-        counts[base] = counts.get(base, 0) + 1
+    counts = {w: n for w, n in name_counts(text, ordinary).items()
+              if w.lower() not in listed and re.sub(r"s$", "", w.lower()) not in listed}
     return sorted(((w, n) for w, n in counts.items() if n >= least), key=lambda x: (-x[1], x[0]))
+
+
+def established(counts, listed, least):
+    """Names to treat as correctly spelled: the listed words and names used at least `least`
+    times, minus a frequent misreading of one of them ('Kethrim' beside listed 'Kethrin',
+    'Dalvan' beside a far commoner 'Dalven')."""
+    found = {w for w, n in counts.items() if n >= least or w.lower() in listed}
+    found |= {w.capitalize() for w in listed if w.isalpha()
+              and not any(f.lower() == w for f in found)}
+    def outranks(a, b):
+        return a.lower() in listed and b.lower() not in listed or counts.get(a, 0) >= 2 * counts.get(b, 0)
+    return {w for w in found if not any(
+        o != w and outranks(o, w) and difflib.SequenceMatcher(None, w, o).ratio() >= 0.8
+        and not (o.startswith(w) or w.startswith(o)) for o in found)}
+
+
+def known_names(text, pron=None, least=5, most=200):
+    """The book's established names, for proofreading to spell them right: the listed words
+    and names the text uses at least `least` times, most used first."""
+    counts = name_counts(text, ordinary_words())
+    listed = set(pron.entries) if pron else set()
+    return sorted(established(counts, listed, least), key=lambda w: (-counts.get(w, 0), w))[:most]
+
+
+def near_misses(text, pron=None):
+    """[(rare spelling, count, established name)]: names seen once or twice that are a letter
+    or two off a listed name or a name used far more often ('Zorvel' among hundreds of
+    'Zarvel'). Likely recognition slips that the voice would say its own way; but some are
+    real names ('Maren' beside 'Moren'), so they are reported, not changed."""
+    ordinary = ordinary_words()
+    counts = name_counts(text, ordinary)
+    listed = set(pron.entries) if pron else set()
+    targets = established(counts, listed, 10)
+    out = []
+    for w, n in counts.items():
+        if n > 2 or len(w) < 5 or w in targets:
+            continue
+        close = [t for t in difflib.get_close_matches(w, targets, 3, 0.8)
+                 if not (t.startswith(w) or w.startswith(t)) and counts.get(t, 0) >= 3 * n]
+        if close:
+            out.append((w, n, close[0]))
+    return sorted(out)
 
 
 def guess(text, tokenizer, lang):
@@ -284,3 +342,24 @@ def load(paths):
             sys.exit(f"Not found: {path}")
         entries.update(read_list(path))
     return Pronouncer(entries) if entries else None
+
+
+def check_list(path):
+    """--check-pronunciations: each word in a list, how it's written there, and how the voice
+    will say it, respelled plainly. A respelling can sound different from how it looks
+    ('CALL' is said like the start of 'calendar': write 'KAWL' for the vowel in 'call')."""
+    if not Path(path).expanduser().is_file():
+        sys.exit(f"Not found: {path}")
+    entries = read_list(path)
+    written = {}
+    for line in Path(path).expanduser().read_text().splitlines():
+        word, sep, said = (s.strip() for s in line.split("#", 1)[0].partition("="))
+        if sep and word.lower() in entries:
+            written[word.lower()] = (word, said)
+    width = max((len(w) for w, _ in written.values()), default=4)
+    said_width = max((len(s) for _, s in written.values()), default=4)
+    print(f"{'word':<{width}}  {'written':<{said_width}}  the voice says")
+    for key, (word, said) in written.items():
+        ipa = entries[key]
+        sounds = "letter by letter" if ipa == "LETTERS" else f"{ipa_to_respelling(ipa)}   /{ipa}/"
+        print(f"{word:<{width}}  {said:<{said_width}}  {sounds}")

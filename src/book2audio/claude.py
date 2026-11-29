@@ -1,6 +1,7 @@
 """The optional steps that use Claude, through the `claude` command (Claude Code) and the
 user's existing login: proofreading the OCR text, and short chapter summaries.
 Either way, the book's text is sent to Anthropic."""
+import difflib
 import hashlib
 import re
 import shutil
@@ -146,39 +147,60 @@ def word_count(text):
     return len(re.findall(r"[^\W_]+", text))
 
 
-READINGS_NOTE = "[OTHER READINGS]"
+NOTE_MARK = "[PROOFREADING NOTES]"
 
 
-def with_readings(part, unclear):
-    """The part to proofread, plus a note of its lines that the video frames read differently
-    and how the other frames read them (several bad readings often add up to the printed words)."""
+def lookalikes(part, names):
+    """The established names that some word in the part is a letter or two off ('Zorvel' for
+    'Zarvel')."""
+    known = set(names)
+    hits = set()
+    for w in set(re.findall(r"\b[A-Z][a-z]{3,}\b", part)) - known:
+        hits |= {n for n in difflib.get_close_matches(w, names, 2, 0.8)
+                 if not (n.startswith(w) or w.startswith(n))}
+    return sorted(hits)
+
+
+def with_notes(part, unclear=(), names=()):
+    """The part to proofread, plus notes that help with it (marked as not part of the text):
+    lines the video frames read differently, with the other frames' readings (several bad
+    readings often add up to the printed words), and how the book spells names that a word
+    in the part looks like a misreading of."""
     flat = " ".join(part.split())
     lines = [(line, alts) for line, alts in unclear if " ".join(line.split()).rstrip("-") in flat]
-    if not lines:
+    spelled = lookalikes(part, names)
+    if not (lines or spelled):
         return part
-    note = "\n".join(f'- "{line}"\n  other frames: ' + " | ".join(f'"{a}"' for a in alts)
-                     for line, alts in lines)
-    return (f"{part}\n\n{READINGS_NOTE}\nNot part of the text. Some lines were hard to read; the "
-            "text above has one reading of each, and other video frames of the same page read them "
-            "as shown. Use these to recover the printed words where the text above is garbled. "
-            f"Return only the corrected text, without this note.\n{note}")
+    note = [f"{NOTE_MARK}\nNot part of the text. Return only the corrected text, without these notes."]
+    if lines:
+        note.append("Some lines were hard to read; the text above has one reading of each, and other "
+                    "video frames of the same page read them as shown. Use these to recover the "
+                    "printed words where the text above is garbled.\n" +
+                    "\n".join(f'- "{line}"\n  other frames: ' + " | ".join(f'"{a}"' for a in alts)
+                              for line, alts in lines))
+    if spelled:
+        note.append("This book spells these names as follows. A word in the text that looks like a "
+                    "misreading of one of them probably is one, but the book has other names too, so "
+                    "judge from the context: " + ", ".join(spelled))
+    return f"{part}\n\n" + "\n\n".join(note)
 
 
-def proofread(md_text, unclear=()):
+def proofread(md_text, unclear=(), names=()):
     """Fix OCR errors in the Markdown transcript, chapter by chapter, with the other frames'
-    readings of hard-to-read lines (unclear: [(line, [readings])]). A part that comes back more
+    readings of hard-to-read lines (unclear: [(line, [readings])]) and the book's established
+    names (names) where a word looks like a misreading of one. A part that comes back more
     than 10% longer or shorter is kept as it was, with a warning naming the chapter."""
     jobs, where = [], []
     for chapter in split_chapters(md_text):
         heading = chapter.splitlines()[0].lstrip("# ").strip()
         for part in parts_of(chapter):
-            text = with_readings(part, unclear)
+            text = with_notes(part, unclear, names)
             jobs.append((heading, lambda text=text: ask(PROOFREAD_PROMPT, text)))
             where.append((heading, part))
     print(f"  {len(jobs)} part(s) in {len(split_chapters(md_text))} chapter(s)...", file=sys.stderr)
     out, kept = [], []
     for (heading, part), fixed in zip(where, run_all(jobs, "proofreading")):
-        fixed = keep_heading(part, fixed.split(READINGS_NOTE)[0])
+        fixed = keep_heading(part, fixed.split(NOTE_MARK)[0])
         ratio = word_count(fixed) / max(1, word_count(part))
         if not 0.9 <= ratio <= 1.1:
             kept.append(f"{heading} (proofread text was {ratio:.0%} of the original)")
