@@ -22,7 +22,7 @@ def clean_line(t):
 def sentence_case_lead_in(t):
     """Chapters often open in small caps: 'IT WAS THE BEST of times' -> 'It was the best of times',
     '"HOLD ON!" ALICE CRIED, running' -> '"Hold on!" alice cried, running' (names lose their capital)."""
-    # OCR often reads some small capitals as lowercase ('MORNiNG', 'SUmmER', 'jAIR'): the lead-in
+    # OCR often reads some small capitals as lowercase ('MORNiNG', 'SUmmER', 'wINTER'): the lead-in
     # runs to the last word with two or more capitals, if the line starts with such a word.
     words = t.strip().split(" ")
     capped = [i for i, w in enumerate(words) if sum(c.isupper() for c in w) >= 2]
