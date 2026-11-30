@@ -102,7 +102,7 @@ SHORT_VOWELS = {"a", "e", "i", "u", "o", "oo"}   # read short only before a cons
 
 
 def ipa_to_respelling(ipa):
-    """'ˈʃænəɹə' -> 'Shannuhruh', 'dʒˈɛɹ' -> 'Jare', 'ˈɛvɛntaɪn' -> 'Evventyne': spellings a
+    """'zˈɑːɹəθɛl' -> 'Zahruhthel', 'vˈɛɹ' -> 'Vare', 'ˈvɛlɪndɔɹ' -> 'Vellindor': spellings a
     reader of English says the same way every time."""
     ipa = re.sub(r"[ˈˌ. ]", "", ipa)
     vowel_start = lambda j: j < len(ipa) and any(ipa.startswith(k, j) for k, _ in SPELL_VOWELS)
@@ -111,7 +111,7 @@ def ipa_to_respelling(ipa):
     while i < len(ipa):
         hit = None
         for k, v in SPELL_VOWELS:
-            # an r-colored vowel before another vowel is a plain vowel and an r ('Eretria')
+            # an r-colored vowel before another vowel is a plain vowel and an r ('Terissuh')
             if ipa.startswith(k, i) and not (k[-1] in "ɹɚ" and len(k) > 1 and vowel_start(i + len(k))):
                 hit = (k, v, True)
                 break
@@ -210,8 +210,8 @@ class Pronouncer:
         return re.sub(r"\s+([,.;:!?…)])", r"\1", " ".join(p for p in parts if p and p != "-"))
 
     def respell(self, text):
-        """The text with each listed word written the way it sounds ('Jare' for a name said
-        like 'chair'), for a voice that reads plain text rather than phonemes (--emotion)."""
+        """The text with each listed word written the way it sounds ('Vare' for a name that
+        rhymes with 'chair'), for a voice that reads plain text rather than phonemes (--emotion)."""
         if not self.pattern:
             return text
         def sub(m):

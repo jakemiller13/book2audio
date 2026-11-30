@@ -398,7 +398,7 @@ def words(text):
 def heard_right(text, heard, seconds):
     """1 when the checker heard the line as written, at a sane speed; otherwise how close it
     came, 0 to 1. Letters are compared rather than whole words, since the checker spells
-    invented names its own way ('Garrett' for Garet): a near miss on a name passes, while a
+    invented names its own way ('Marin' for Maryn): a near miss on a name passes, while a
     garbled or skipped line doesn't."""
     want, got = words(text), words(heard)
     if not want:
