@@ -5,6 +5,8 @@ import re
 import sys
 from collections import Counter
 
+from . import layout
+
 
 def shingles(page):
     words = re.findall(r"[a-z]+", " ".join(r["text"] for r in page["body"]).lower())
@@ -73,6 +75,7 @@ def order_pages(pages):
         v = votes[id(c)]
         c["number"] = v.most_common(1)[0][0] if v else None
     out_of_sequence(clusters)
+    later_twins(clusters)
 
     # 3. Anything still unnumbered: in a video, a spread follows the spread before it (its left
     #    page one after that spread's right page); anything else follows whatever came just
@@ -141,6 +144,7 @@ def order_pages(pages):
         view = best_view(c)
         view["number"] = c["number"]
         restore_last_line(view, c["members"])
+        restore_missing_lines(view, c["members"])
         ordered.append(view)
     return ordered
 
@@ -160,6 +164,55 @@ def restore_last_line(view, members):
     if last and good and len(longer) > len(good) / 2:
         best = max(longer, key=lambda m: m["quality"])
         view["body"] = view["body"] + [dict(best["body"][-1])]
+
+
+def restore_missing_lines(view, members):
+    """Even the clearest view of a page can miss a line in the middle of it, most often a
+    paragraph's short last line ("asked."). Another clear view that reads a line between the
+    same two neighbours shows what's missing: add it back. One view is enough when the
+    clearest view has an empty line's height there; otherwise two must agree."""
+    body = view["body"]
+    if len(body) < 3:
+        return
+
+    def key(text):
+        return re.sub(r"[^a-z]", "", text.lower())
+
+    def same(a, b):
+        a, b = key(a), key(b)
+        return len(a) >= 8 and len(b) >= 8 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.8
+
+    good = [m for m in members if m is not view and m["body"] and m["quality"] >= 0.6 * view["quality"]]
+    spacing = view.get("spacing") or 0
+    found = {}   # index in body -> [rows read between body[i] and body[i + 1]]
+    for m in good:
+        rows = m["body"]
+        for j in range(len(rows) - 2):
+            mid = rows[j + 1]
+            if len(key(mid["text"])) < 2 or layout.word_ratio(mid["text"]) < 0.5:
+                continue
+            for i in range(len(body) - 1):
+                if (same(rows[j]["text"], body[i]["text"]) and same(rows[j + 2]["text"], body[i + 1]["text"])
+                        and not any(same(mid["text"], r["text"]) for r in body)):
+                    found.setdefault(i, []).append(mid)
+    for i in sorted(found, reverse=True):
+        # A piece of a line already there is not a missing line: where the page curls, some
+        # frames split a line's first or last words off into a line of their own.
+        def words(text):
+            return re.findall(r"[a-z]+", text.lower())
+        near = [words(body[i]["text"]), words(body[i + 1]["text"])]
+        reads = [r for r in found[i] if not any(
+            (w := words(r["text"])) and (n[:len(w)] == w or n[-len(w):] == w) for n in near)]
+        if not reads:
+            continue
+        slot = spacing and body[i + 1]["ly"] - body[i]["ly"] >= 1.6 * spacing
+        common = Counter(key(r["text"]) for r in reads).most_common(1)[0]
+        if slot or common[1] >= 2:
+            row = dict(max((r for r in reads if key(r["text"]) == common[0]), key=lambda r: r["conf"]))
+            row["para_start"] = bool(body[i].get("short"))
+            row["scene_break"] = False
+            row["ly"] = (body[i]["ly"] + body[i + 1]["ly"]) / 2
+            body.insert(i + 1, row)
 
 
 def spread_partners(frames):
@@ -235,6 +288,29 @@ def out_of_sequence(clusters, around=3, far=12):
                 wrong.append(c)   # (one other misread page nearby is allowed for)
     for c in wrong:
         c["number"] = None
+
+
+def later_twins(clusters):
+    """Two different pages on the same side of a video, each seen clearly in several frames,
+    can read as one number when a digit is misread in every frame (418 as 416, a spread
+    later). Pages come in order, so the one filmed after the other is the misread: forget its
+    number, so it is numbered from the spread before it. (A page filmed again after paging
+    back is grouped with its first views by text, so it is never its own twin.) Only a lone
+    pair, and only when the page a spread later is missing: a book that numbers each
+    section's pages anew brings the same small numbers round again and again."""
+    by_key = {}
+    for c in clusters:
+        first = c["members"][0]
+        if c["number"] is None or first.get("time") is None or len(c["members"]) < 3:
+            continue
+        by_key.setdefault((first["source"], first["side"], c["number"]), []).append(c)
+    used = {c["number"] for c in clusters if c["number"] is not None}
+    for (_, _, n), same in by_key.items():
+        if len(same) != 2 or n + 2 in used:
+            continue
+        earlier, later = sorted(same, key=lambda c: min(m["time"] for m in c["members"]))
+        if min(m["time"] for m in later["members"]) > max(m["time"] for m in earlier["members"]):
+            later["number"] = None
 
 
 def drop_turning_leaves(clusters, pages):
