@@ -37,8 +37,25 @@ def word_ratio(text):
     return sum(known(t) for t in toks) / len(toks)
 
 
+NAME_RE = re.compile(r"^[A-Z][a-z]+(?:'s)?$")
+
+
 def legible(line):
-    return len(line["text"].split()) < 3 or word_ratio(line["text"]) >= 0.3
+    """Not motion-blur garble. A line of names ("Mira Talbot, once-duchess of Hollin.") has
+    few dictionary words but reads cleanly: a capitalized word of plain letters counts as a
+    name, and a hyphenated word counts if its parts do."""
+    words = line["text"].split()
+    if len(words) < 3 or word_ratio(line["text"]) >= 0.3:
+        return True
+
+    def plausible(tok):
+        tok = re.sub(r"^[^A-Za-z]+|[^A-Za-z']+$", "", tok)
+        if not tok:
+            return False
+        if "-" in tok:
+            return all(plausible(part) for part in tok.split("-"))
+        return bool(NAME_RE.match(tok)) or word_ratio(tok) == 1.0
+    return sum(plausible(w) for w in words) / len(words) >= 0.6
 
 
 def find_gutter(lines):
@@ -466,7 +483,12 @@ def detect_chapter_opening(page):
     if not rest or rest[0]["ly"] - block[-1]["ly"] < 4 * sp:
         return None, []  # no blank band: just a sentence that starts with "Chapter"
     label = roman_chapter(block[0]["text"]) or chapter_label(block[0]["text"])
-    title = smart_title(" ".join(l["text"].strip() for l in block[1:]))
+    # Vision sometimes reads one title line twice ("THE" / "THE"), and specks above the
+    # title come out as a leading ":" or "-".
+    parts = [l["text"].strip() for l in block[1:]]
+    parts = [t for i, t in enumerate(parts)
+             if i == 0 or not re.search(rf"(^|\s){re.escape(t.lower())}$", parts[i - 1].lower())]
+    title = smart_title(re.sub(r"^[^\w\"'“‘]+", "", " ".join(parts)))
     return (f"{label}: {title}" if title else label), block
 
 
