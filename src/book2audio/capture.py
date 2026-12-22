@@ -63,6 +63,9 @@ def run_ocr(paths, video_every):
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode:
             sys.exit(f"OCR failed on {path}: {r.stderr.strip()[:300] or f'exit code {r.returncode}'}")
+        errors = r.stderr.splitlines()
+        if errors:   # e.g. the recognizer failing on frames: those frames read as blank
+            print(f"OCR on {path.name}: {len(errors)} error(s), first: {errors[0][:200]}", file=sys.stderr)
         return r.stdout
 
     jobs = []   # (path, command)

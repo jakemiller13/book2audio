@@ -53,7 +53,11 @@ func recognize(_ image: CGImage, orientation: CGImagePropertyOrientation,
     req.usesLanguageCorrection = true
     req.recognitionLanguages = ["en-US"]
     let handler = VNImageRequestHandler(cgImage: image, orientation: orientation, options: [:])
-    try? handler.perform([req])
+    do { try handler.perform([req]) } catch {
+        // Seen once: a whole run came back with no accurate-pass text at all, which looked
+        // exactly like "no pages". Say so, so a failure isn't mistaken for an empty page.
+        FileHandle.standardError.write("text recognition failed: \(error)\n".data(using: .utf8)!)
+    }
     return (req.results ?? []).compactMap { obs in
         guard let c = obs.topCandidates(1).first else { return nil }
         let b = obs.boundingBox
