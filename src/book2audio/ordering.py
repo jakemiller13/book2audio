@@ -2,6 +2,7 @@
 photos), keep the clearest one, and settle each page's number by vote."""
 import difflib
 import re
+import statistics
 import sys
 from collections import Counter
 
@@ -37,6 +38,8 @@ def order_pages(pages):
         for m in c["members"]:
             m["cluster"] = c
     clusters = drop_turning_leaves(clusters, pages)
+
+    fix_confused_digits(pages)
 
     # Misread page numbers ("867" for 267) would scramble the order. A real number has
     # support: some *other* page nearby in the numbering. (Not "close to the median":
@@ -74,6 +77,8 @@ def order_pages(pages):
     for c in clusters:
         v = votes[id(c)]
         c["number"] = v.most_common(1)[0][0] if v else None
+    mates = spread_partners(frames)
+    follow_facing_page(clusters, mates)
     out_of_sequence(clusters)
     later_twins(clusters)
 
@@ -82,7 +87,7 @@ def order_pages(pages):
     #    before it in the input. Books that print the page number at the foot of the page get
     #    it read in only a few frames, so most spreads are numbered this way.
     clusters.sort(key=lambda c: c["first"])
-    mates = spread_partners(frames)
+    between_spreads(clusters, mates)
     if any(c["number"] is not None for c in clusters):
         last_spread = {}   # video -> the right-hand page number of the latest spread
         for prev, c in zip([None] + clusters, clusters):
@@ -263,6 +268,44 @@ def drop_garbled_copies(clusters):
     return keep
 
 
+def follow_facing_page(clusters, mates):
+    """A page whose own number was never read (a chapter opening has none) is numbered from the
+    page it faces, once that page's number is settled. Counting each frame's reading of the
+    facing page instead lets one misread frame (515 for 513) tie with a good one."""
+    for c in clusters:
+        mate, side = mates.get(id(c), (None, None))
+        if mate is None or mate["number"] is None or any(m["number"] is not None for m in c["members"]):
+            continue
+        if any(m["number"] == mate["number"] for m in mate["members"]):
+            c["number"] = mate["number"] + (1 if side == 1 else -1)
+
+
+def between_spreads(clusters, mates):
+    """Number a spread on which no number was read. It normally follows the spread filmed
+    before it, but when pages were turned back and forth those numbers can belong to pages
+    already seen; then it goes just before the spread filmed after it, if that place is free."""
+    used = {c["number"] for c in clusters if c["number"] is not None}
+    spreads, seen = [], set()   # (left page, right page) in the order filmed
+    for c in clusters:
+        mate, side = mates.get(id(c), (None, None))
+        if mate is not None and id(c) not in seen:
+            seen |= {id(c), id(mate)}
+            spreads.append((c, mate) if side == 0 else (mate, c))
+
+    def left_number(spread):
+        l, r = spread
+        return l["number"] if l["number"] is not None else r["number"] - 1 if r["number"] is not None else None
+
+    for before, spread, after in zip(spreads, spreads[1:], spreads[2:]):
+        if left_number(spread) is not None:
+            continue
+        b, a = left_number(before), left_number(after)
+        if b is None or a is None or not {b + 2, b + 3} & used or {a - 2, a - 1} & used:
+            continue
+        spread[0]["number"], spread[1]["number"] = a - 2, a - 1
+        used |= {a - 2, a - 1}
+
+
 def out_of_sequence(clusters, around=3, far=12):
     """In a video, pages come in order. A page number that is far from those of the pages
     filmed just before and after it, while they agree with each other, is a misread (a 6
@@ -270,11 +313,15 @@ def out_of_sequence(clusters, around=3, far=12):
     in the video. Neighbours that disagree among themselves (a jump to another part of
     the book) leave the number alone."""
     for c in clusters:
-        c["seq_first"] = min(m.get("time") or 0 for m in c["members"])
+        # A page can also have photos among its views, which have no time: its place in the
+        # video is where the video shows it.
+        filmed = [m for m in c["members"] if m.get("time") is not None]
+        c["seq_first"] = min((m["time"] for m in filmed), default=0)
+        c["seq_source"] = filmed[0]["source"] if filmed else None
     by_source = {}
     for c in clusters:
-        if c["number"] is not None and c["members"][0].get("time") is not None:
-            by_source.setdefault(c["members"][0]["source"], []).append(c)
+        if c["number"] is not None and c["seq_source"] is not None:
+            by_source.setdefault(c["seq_source"], []).append(c)
     wrong = []
     for seq in by_source.values():
         seq.sort(key=lambda c: c["seq_first"])
@@ -402,3 +449,31 @@ def best_view(cluster):
             view = best_opened
         view["chapter"] = label
     return view
+
+
+# Digits the recognizer mixes up in page numbers, small and set in the corner: a run of
+# frames where every "6xx" read as "8xx" put a hundred pages at the end of the book.
+CONFUSED_DIGITS = {"6": "85", "8": "6309", "3": "8", "5": "6", "0": "8", "9": "8", "1": "7", "7": "1"}
+
+
+def fix_confused_digits(pages, window=6.0):
+    """In a video, frames a few seconds apart show pages a few apart. A number far from
+    what the frames around it read, which one swapped or extra digit brings in line with
+    them, is that digit misread: use the corrected number."""
+    timed = sorted((p for p in pages if p.get("time") is not None and p["number"] is not None),
+                   key=lambda p: (p["source"], p["time"]))
+    for p in timed:
+        n = p["number"]
+        near = [q["number"] for q in timed if q["source"] == p["source"] and q["number"] != n
+                and abs(q["time"] - p["time"]) <= window]
+        if len(near) < 3:
+            continue
+        mid = statistics.median(near)
+        if abs(n - mid) <= 10:
+            continue
+        s = str(n)
+        variants = {int(s[:i] + d + s[i + 1:]) for i, c in enumerate(s) for d in CONFUSED_DIGITS.get(c, "")}
+        variants |= {int(s[:i] + s[i + 1:]) for i in range(len(s)) if len(s) > 1}
+        best = min(variants, key=lambda v: abs(v - mid), default=None)
+        if best is not None and abs(best - mid) <= 6:
+            p["number"] = best

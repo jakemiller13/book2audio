@@ -238,6 +238,7 @@ def read_pages(args):
         print("No chapter headings were found, so this is all one chapter. If the book has no "
               "chapters, --pages-per-chapter 10 starts a new one about every 10 pages.", file=sys.stderr)
     blocks = text.label_continued(blocks)
+    report_chapter_order(blocks)
     contents = text.describe_contents(from_chapter(blocks, args.from_chapter), pages)
     if args.output:
         out = Path(args.output).expanduser()
@@ -249,6 +250,17 @@ def read_pages(args):
     tags = {"title": f"{title} - {contents}" if title else out.stem, "album": title or out.stem,
             "artist": author, "album_artist": author}
     return blocks, out, tags, unclear
+
+
+def report_chapter_order(blocks):
+    """Chapters that come out of order mean misnumbered pages, which "missing page(s)" alone
+    doesn't make plain: the text is all there, in the wrong place."""
+    chapters = [(text.chapter_number(t), t) for kind, t in blocks if kind == "chapter" and not text.is_continued(t)]
+    chapters = [(n, t) for n, t in chapters if n is not None]
+    swapped = [(a, b) for (n, a), (m, b) in zip(chapters, chapters[1:]) if m < n and m > 1]
+    if swapped:
+        print("Warning: chapters out of order, so some pages are probably misnumbered and in the wrong place:",
+              *(f'  "{a}" comes before "{b}"' for a, b in swapped), sep="\n", file=sys.stderr)
 
 
 def read_transcript(args):
