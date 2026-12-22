@@ -1,6 +1,7 @@
 """Put pages in book order: match the many views of each page (video frames, repeat
 photos), keep the clearest one, and settle each page's number by vote."""
 import difflib
+import functools
 import re
 import statistics
 import sys
@@ -183,9 +184,14 @@ def restore_missing_lines(view, members):
     def key(text):
         return re.sub(r"[^a-z]", "", text.lower())
 
+    @functools.lru_cache(maxsize=None)
     def same(a, b):
         a, b = key(a), key(b)
-        return len(a) >= 8 and len(b) >= 8 and difflib.SequenceMatcher(None, a, b).ratio() >= 0.8
+        if len(a) < 8 or len(b) < 8:
+            return False
+        m = difflib.SequenceMatcher(None, a, b)
+        # (the quick ratios are upper bounds, and rule out nearly every pair)
+        return m.real_quick_ratio() >= 0.8 and m.quick_ratio() >= 0.8 and m.ratio() >= 0.8
 
     good = [m for m in members if m is not view and m["body"] and m["quality"] >= 0.6 * view["quality"]]
     spacing = view.get("spacing") or 0

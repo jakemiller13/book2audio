@@ -66,6 +66,7 @@ The results go in `output/`, named from what was read:
 | `<Book> - Ch 20-21.md` | The transcript that was read aloud |
 | `<Book> - Ch 20-21.summary.md` | A one-paragraph summary of each chapter (with `--summary`) |
 | `<Book> - Ch 20-21.ocr.md` | The transcript before proofreading (with `--proofread`) |
+| `<Book> - Ch 20-21.check.txt` | Places to look up in the book if you want the text exact: printed lines that may be missing, words the frames disagree on, and what was corrected (see [Checking against the recording](#checking-against-the-recording)) |
 
 ## Usage
 
@@ -151,7 +152,16 @@ Splitting it in two like this means you can check the names before any audio is 
 
 To keep the whole book's text in one file (handy for a book club summary at the end), add `--append-to "output/My Book.md"` at step 3: the transcript and summaries of each recording are added to `output/My Book.md` and `output/My Book.summary.md`. If the recording starts a page or two before the last one stopped, those pages are left out of both the book file and the audiobook. Instead of `--from-chapter`, this lets a recording pick up partway through a chapter. If you'd rather, step 1 without `--text-only` does everything in one go. The voice options work the same way at step 3: try a different `--voice`, `--accent` or `--speed` to suit the book (see [Voices](#voices)).
 
-### Proofreading and summaries
+### Checking against the recording
+
+The transcript is built from the clearest view of each page, and proofreading then works from that text alone, so either can lose a word at a curled page edge or settle on one that merely fits. The recording usually shows each page in several frames, so at the end every word is compared with what all of them read. This runs on your Mac, sends nothing to Claude, and takes well under a minute for most recordings.
+
+- **Corrected without asking**, only when the frames clearly agree: a garbled word they read properly, a word left out at the end or start of a line, or a word that no frame read and that isn't just a letter away from what they did read.
+- **Listed in the `.check.txt` file** beside the transcript when it's less clear: words the frames read differently, whole printed lines the transcript seems to lack, such as a line in an invented language, and words in no dictionary that few frames read that way, which the voice would read out as garble (the run also prints these). Many of these are the recognizer's own slips, so it's a list of places to look, not of mistakes. To fix one, edit the transcript and make the audio again.
+
+A word that is hidden or misread the same way in every frame can't be caught. More frames help: for a book filmed quickly, `--video-every 0.25` reads twice as many (and takes twice as long the first time).
+
+## Proofreading and summaries
 
 Both steps are optional and off unless you ask for them. They use Claude through the `claude` command (Claude Code) and your existing login, with no extra setup, and they send the book's text to Anthropic.
 
@@ -251,6 +261,7 @@ The code is in `src/book2audio/`:
 | `layout.py` | Splits each spread into pages; removes running heads, page numbers, text outside the page and blurry frames (and frames caught mid page-turn); orders lines on curved pages; finds paragraph indents, scene breaks and chapter openings |
 | `ordering.py` | Matches the many views of each page by their text and keeps the clearest (adding back a line the clearest one missed, such as a paragraph's short last line or a line made mostly of names, when other clear views read it between the same two lines). A page glimpsed in a single blurred frame, or the leaf being turned, is dropped rather than read as an extra page. Page numbers are decided by vote, with evidence from the facing page. A read page number is ignored unless another page has a number close to it, which filters misreads like "867" while still allowing recordings of separate parts of the book. In a video, a number that one swapped or extra digit brings in line with the frames around it (802 among the 600s) is corrected first. A page whose own number was never read, such as a chapter opening, is numbered from the page it faces. In a video, a spread with no number read follows the spread before it, or goes just before the next one if the pages after the previous spread are already accounted for. In a video, a page number far from those of the pages filmed just before and after it (which agree with each other) is taken as a misread, such as a 6 read as 8, and the page is numbered from its place in the video; so is the later of two different pages filmed on the same side with the same number (418 read as 416) when the page a spread later is missing |
 | `text.py` | Rebuilds paragraphs, cuts a book without chapters every N pages (`--pages-per-chapter`), and writes the Markdown transcript |
+| `check.py` | Compares the finished transcript with every frame's reading of every line: corrects the clear cases and lists the doubtful ones |
 | `claude.py` | Proofreading and summaries, through `claude -p` |
 | `pronounce.py` | Reads `--pronunciations` lists and turns respellings into the sounds the voice speaks (and, for `--emotion`, sounds back into plain spellings) |
 | `speech.py` | Kokoro speaks each chapter, and ffmpeg packages everything as an AAC `.m4b` with a chapter track |
