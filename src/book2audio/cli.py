@@ -5,7 +5,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import ROOT, book, capture, claude, emotion, layout, ordering, pronounce, speech, text
+from . import ROOT, book, capture, check, claude, emotion, layout, ordering, pronounce, speech, text
 
 USAGE = """book2audio INPUT [INPUT ...] [options]
        book2audio --list-voices | --voice-samples | --check-pronunciations FILE"""
@@ -155,9 +155,9 @@ def main():
                  "Run  ./setup.sh --emotion  (about 4.5 GB), then the same command again.")
 
     if args.transcript:
-        blocks, out, tags, unclear = read_transcript(args)
+        blocks, out, tags, unclear, records = read_transcript(args)
     else:
-        blocks, out, tags, unclear = read_pages(args)
+        blocks, out, tags, unclear, records = read_pages(args)
     blocks = from_chapter(blocks, args.from_chapter)
     joins = already = False
     if args.append_to:
@@ -171,6 +171,9 @@ def main():
             out.with_suffix(".ocr.md").write_text(md_text)
         print("Proofreading with Claude...", file=sys.stderr)
         md_text = claude.proofread(md_text, unclear, pronounce.known_names(md_text, pron))
+        blocks = text.markdown_to_blocks(md_text)
+    if records:
+        md_text = check_readings(md_text, records, out)
         blocks = text.markdown_to_blocks(md_text)
     if args.proofread or pron:
         report_near_misses(md_text, pron)
@@ -207,7 +210,7 @@ def main():
 
 def read_pages(args):
     """Text recognition on the photos and videos: (blocks, audiobook path, tags, unclear lines
-    with their other readings, for proofreading)."""
+    with their other readings, for proofreading, and every reading of every frame)."""
     capture.ensure_ocr_binary()
     paths = capture.collect_inputs(args.inputs)
     print(f"OCR on {len(paths)} file(s)...", file=sys.stderr)
@@ -249,7 +252,26 @@ def read_pages(args):
         print(f"Book: {title or '?'} by {author or '?'}", file=sys.stderr)
     tags = {"title": f"{title} - {contents}" if title else out.stem, "album": title or out.stem,
             "artist": author, "album_artist": author}
-    return blocks, out, tags, unclear
+    return blocks, out, tags, unclear, records
+
+
+def check_readings(md_text, records, out):
+    """The transcript, compared word by word with what all the frames read. What was done, and
+    what is left to look up in the book, goes to a .check.txt beside it."""
+    print("Checking the transcript against every frame...", file=sys.stderr)
+    md_text, fixed, doubtful, missing, odd = check.check(md_text, records)
+    found = out.with_suffix(".check.txt")
+    notes = check.report(fixed, doubtful, missing, odd)
+    if notes:
+        found.write_text(notes)
+        print(f"  {len(fixed)} place(s) corrected. To look at in {found}: {len(missing)} line(s) that may be "
+              f"missing, {len(odd)} odd and {len(doubtful)} doubtful word(s)", file=sys.stderr)
+        if odd:
+            print("  Odd words, read aloud as they are unless you fix them: "
+                  + ", ".join(dict.fromkeys(w for w, _ in odd[:30])) + (", ..." if len(odd) > 30 else ""), file=sys.stderr)
+    else:
+        found.unlink(missing_ok=True)   # from an earlier run
+    return md_text
 
 
 def report_chapter_order(blocks):
@@ -265,14 +287,14 @@ def report_chapter_order(blocks):
 
 def read_transcript(args):
     """A transcript (.md) from an earlier run, e.g. after fixing a line in it: (blocks,
-    audiobook path, tags, no unclear lines). 'X.ocr.md' (the unproofread text) makes 'X.md'
+    audiobook path, tags, no unclear lines, no frames). 'X.ocr.md' (the unproofread text) makes 'X.md'
     and 'X.m4b'."""
     md = Path(args.inputs[0]).expanduser()
     stem = re.sub(r"\.ocr$", "", md.stem)
     out = Path(args.output).expanduser() if args.output else md.with_name(stem + ".m4b")
     title = args.title or (stem.split(" - ")[0] if " - " in stem else stem)
     tags = {"title": stem, "album": title, "artist": args.author, "album_artist": args.author}
-    return text.markdown_to_blocks(md.read_text()), out, tags, []
+    return text.markdown_to_blocks(md.read_text()), out, tags, [], None
 
 
 def from_chapter(blocks, n):

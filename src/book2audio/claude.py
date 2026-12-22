@@ -37,7 +37,11 @@ Fix only OCR errors:
 - words split by a line-end hyphen that were not rejoined, or real hyphens/dashes that were lost
   (use an em dash "—" where the book clearly had one)
 
-Do not reword, modernize, summarize, or "improve" the author's prose. Keep invented names and
+Do not reword, modernize, summarize, or "improve" the author's prose. If a word makes sense, it is
+the author's: never swap it for a likelier one ("tiredness" -> "weariness"), and leave the author's
+own spellings, odd grammar and printer's errors alone. Never leave a line out: a line in an unknown
+language is not garble, and is never a scene break. Where the end of a line is missing, don't
+invent words to fill it. Keep invented names and
 words exactly as the author would spell them, using their most common spelling in the text.
 Keep every paragraph, in order, separated by a blank line, and keep "## " heading lines as they
 are, and "* * *" scene-break lines as they are. If a passage is garbled beyond repair, leave it as it is.
